@@ -838,7 +838,7 @@ export default function IncomePage() {
   }
   async function saveExpenses(m: MonthExp) {
     const supabase = createClient()
-    const { error } = await supabase.from('revenue_month_expenses').upsert({ ...m, updated_at: new Date().toISOString() }, { onConflict: 'period' })
+    const { error } = await supabase.from('revenue_month_expenses').upsert({ ...m, updated_at: new Date().toISOString() }, { onConflict: 'workspace,period' })
     if (error) { return false }
     setMonthExp(prev => [...prev.filter(x => x.period !== m.period), m])
     await log('update', 'revenue_month_expenses', m.period, { total: expTotal(m) })

@@ -77,6 +77,14 @@
 - Новая таблица = сразу политики через `can_any(...)`, не «full access». Если раздел читает данные другого раздела — добавить его в список читающих, иначе он молча получит пустоту (пример: отчёт «Доходы» скрыт без `/income`).
 - Старые API приглашений (`/api/invite`, `/api/join/*`, `/api/team/names`) и страница `/join` удалены — работали с сервисным ключом без проверки входа.
 
+## Два аккаунта: «Общий» и «Илья» (с 15.12.2026)
+- Полностью раздельные автопарки в одном сайте: машины, простои, расходы, клеймы, наклейки, доходы (свои аккаунты «Доходов»), зарплата и вычеты, отчёты, история. Формулы и интерфейс те же.
+- Колонка `workspace` (`main` | `ilya`) в 14 таблицах (миграция `workspaces`, SQL в `supabase-workspaces.sql`); существующие данные — `main`. По умолчанию `current_ws()` — из заголовка запроса `x-workspace`, без него `main`. Ограничивающая (restrictive) политика `"workspace"` на каждой таблице: видно и пишется только текущее пространство, всё кроме `main` — только `is_admin()`.
+- Сайт: `lib/workspace.ts` (`WORKSPACES`, выбор в localStorage), `lib/supabase.ts` добавляет `x-workspace` к запросам `/rest/v1/`. Переключатель «Общий | Илья» в шапке (`TopBar`) — только админу; в «Илье» шапка жёлтая; не-админу выбор сбрасывается на «Общий». Переключение перезагружает страницу.
+- Бот, Ревизор, Советник (сервисный ключ, RLS не действует) работают только с «Общим»: `serviceDb()` обёрнут в `mainOnly` (`lib/agent/mainOnly.ts`) — select/update/delete получают `.eq('workspace','main')`. Тест `lib/workspace.test.ts`.
+- Уникальность внутри аккаунта: `revenue_month_expenses` — PK (workspace, period), upsert `onConflict: 'workspace,period'`; `revenue_accounts` — PK (workspace, key), FK `revenue_cars (workspace, account)`. Номер клейма остаётся уникальным во всей базе.
+- Новая таблица с данными автопарка = колонка `workspace` + политика «workspace» + имя в `WORKSPACE_TABLES` (mainOnly) и в списке миграции.
+
 ## Приложение на iPhone
 PWA: `src/app/manifest.ts`, иконки `src/app/apple-icon.png`, `public/icon-192.png`, `public/icon-512.png` (машина с дугами из `logo.png` без надписи), `appleWebApp` в `src/app/layout.tsx`. Ставится через Safari → Поделиться → На экран «Домой». `manifest.webmanifest` исключён из проверки входа в `proxy.ts`.
 

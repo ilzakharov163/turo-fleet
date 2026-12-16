@@ -1,5 +1,14 @@
 import { createBrowserClient } from '@supabase/ssr'
 import { notify } from './ui'
+import { getWorkspace } from './workspace'
+
+// Запросы к таблицам идут с текущим аккаунтом (lib/workspace.ts) — по нему база фильтрует данные
+function withWorkspace(url: string, init?: RequestInit): RequestInit | undefined {
+  if (!url.includes('/rest/v1/')) return init
+  const headers = new Headers(init?.headers)
+  headers.set('x-workspace', getWorkspace())
+  return { ...init, headers }
+}
 
 // Любая неудачная запись в базу или хранилище чеков показывает сообщение,
 // чтобы изменения не пропадали молча (нет интернета, нет прав и т.п.).
@@ -8,7 +17,7 @@ async function watchedFetch(input: RequestInfo | URL, init?: RequestInit) {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   const isWrite = method !== 'GET' && method !== 'HEAD' && !url.includes('/auth/v1/')
   try {
-    const res = await fetch(input, init)
+    const res = await fetch(input, withWorkspace(url, init))
     if (isWrite && !res.ok) {
       let msg = ''
       try { const body = await res.clone().json(); msg = body?.message || body?.error || '' } catch {}

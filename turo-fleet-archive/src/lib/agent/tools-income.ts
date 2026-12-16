@@ -37,7 +37,7 @@ async function monthExp(ctx: ToolCtx, period: string): Promise<MonthExpenses & {
   return { period, salary1: num(data?.salary1), salary2: num(data?.salary2), items: (data?.items as OtherItem[] | null) || [] }
 }
 async function saveMonthExp(ctx: ToolCtx, m: MonthExpenses & { period: string }) {
-  const { error } = await ctx.db.from('revenue_month_expenses').upsert({ ...m, updated_at: new Date().toISOString() }, { onConflict: 'period' })
+  const { error } = await ctx.db.from('revenue_month_expenses').upsert({ ...m, updated_at: new Date().toISOString() }, { onConflict: 'workspace,period' })
   if (error) return 'Ошибка: не сохранилось'
   await ctx.core.log('update', 'revenue_month_expenses', m.period, { salary1: m.salary1, salary2: m.salary2, items: m.items })
   return 'Записано'
