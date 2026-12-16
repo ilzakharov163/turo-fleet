@@ -31,8 +31,7 @@ end $$;
 -- Расходы месяца: один на месяц в каждом пространстве
 alter table public.revenue_month_expenses drop constraint revenue_month_expenses_pkey;
 alter table public.revenue_month_expenses add primary key (workspace, period);
--- временно, пока на сайте старый код с onConflict 'period'; снимается миграцией workspaces_finish
-alter table public.revenue_month_expenses add constraint revenue_month_expenses_period_key unique (period);
+-- (на время выкладки кода был ещё unique (period); снят миграцией workspaces_finish)
 
 -- Аккаунты «Доходов»: ключ уникален внутри пространства
 alter table public.revenue_cars drop constraint revenue_cars_account_fkey;
