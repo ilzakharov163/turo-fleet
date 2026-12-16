@@ -34,10 +34,10 @@ export default function TopBar({ pathname }: { pathname: string }) {
   useEffect(() => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
     if (!url.startsWith('http')) return
-    setWs(getWorkspace())
     const supabase = createClient()
     supabase.auth.getUser().then(async ({ data }) => {
       if (!data.user) return
+      setWs(getWorkspace())
       const fullName = data.user.user_metadata?.full_name
       const email = data.user.email || ''
       setUserEmail(email)

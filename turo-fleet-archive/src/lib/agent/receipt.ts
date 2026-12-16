@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { MODEL } from './agent'
+
+const MODEL = 'claude-opus-5-5'
 
 // Чтение чека / скриншота (такси, Budget, тикет): итоговая сумма, дата, где куплено.
 // Ответ строго по схеме (structured outputs) — без разбора текста. Каждый вызов пишется в журнал агентов (стоимость видна).
