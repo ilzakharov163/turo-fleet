@@ -36,7 +36,7 @@ test('mainOnly: вставка без фильтра, служебные таб�
   const calls: string[] = []
   const db = mainOnly(fakeClient(calls))
   db.from('expenses').insert({})
-  db.from('telegram_links').select('*')
-  assert.deepEqual(calls, ['expenses.insert', 'telegram_links.select'])
+  db.from('agent_runs').select('*')
+  assert.deepEqual(calls, ['expenses.insert', 'agent_runs.select'])
   assert.equal((db as unknown as { auth: string }).auth, 'auth')
 })
