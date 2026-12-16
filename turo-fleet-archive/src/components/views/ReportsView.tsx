@@ -38,7 +38,7 @@ type Cell = string | number
 interface RevAcc { key: string; label: string; sort: number; active_from: string; active_until: string | null }
 interface RevCar { id: string; account: string; name: string; added_from: string; sold_from: string | null }
 interface RevEntry { revenue_car_id: string; period: string; gross: number; repair: number; claim_items: { claim: number; supplement: number; pct: number }[]; other_items: { desc: string; amount: number }[] }
-interface RevExp { period: string; salary1: number; salary2: number; items: { desc: string; amount: number }[] }
+interface RevExp { period: string; salary1: number; salary2: number; items: { desc: string; amount: number }[]; income_items?: { desc: string; amount: number }[] | null }
 const num = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
 function revCalc(e?: RevEntry) {
   const t = calcEntry(e)
@@ -111,7 +111,7 @@ export default function ReportsView() {
       supabase.from('revenue_accounts').select('key, label, sort, active_from, active_until').order('sort'),
       supabase.from('revenue_cars').select('id, account, name, added_from, sold_from').order('sort'),
       supabase.from('revenue_entries').select('revenue_car_id, period, gross, repair, claim_items, other_items, payment'),
-      supabase.from('revenue_month_expenses').select('period, salary1, salary2, items'),
+      supabase.from('revenue_month_expenses').select('period, salary1, salary2, items, income_items'),
       supabase.from('revenue_payments').select('period, amount'),
       supabase.from('salary_deductions').select('date, reason, amount').order('date'),
     ])
@@ -259,7 +259,8 @@ export default function ReportsView() {
   const revDed = appliedDeductions(num(revExp?.salary2), revDedAll)   // только из внесённой зарплаты
   const revStaff = staffCost(num(revExp?.salary1), num(revExp?.salary2), revDedAll)
   const revCompany = (revExp?.items || []).reduce((s, i) => s + num(i.amount), 0)
-  const revProfit = revTotal - revCompany - revStaff - revPays
+  const revExtra = (revExp?.income_items || []).reduce((s, i) => s + num(i.amount), 0)   // доп. доходы без машины
+  const revProfit = revTotal + revExtra - revCompany - revStaff - revPays
   const incomeText = [
     `💰 Доходы за ${monthLabel}`,
     '',
@@ -267,6 +268,7 @@ export default function ReportsView() {
     '',
     `Gross: ${usd(revGross)}`,
     `Итого по аккаунтам: ${usd(revTotal)}`,
+    ...(revExtra ? [`Доп. доходы: +${usd(revExtra)}`] : []),
     `Расходы компании: −${usd(Math.abs(revCompany))}`,
     `Затраты на сотрудника: −${usd(Math.abs(revStaff))}${revDed ? ` (в т.ч. вычеты −${usd(revDed)})` : ''}`,
     `Платежи: −${usd(Math.abs(revPays))}`,
@@ -278,6 +280,7 @@ export default function ReportsView() {
     ...revRows.map(x => [x.a.label, x.cars, Math.round(x.gross * 100) / 100, Math.round(x.net * 100) / 100] as Cell[]),
     [],
     ['Итого по аккаунтам', '', Math.round(revGross * 100) / 100, Math.round(revTotal * 100) / 100],
+    ['Доп. доходы', '', '', Math.round(revExtra * 100) / 100],
     ['Расходы компании', '', '', Math.round(revCompany * 100) / 100],
     ['Затраты на сотрудника', '', '', Math.round(revStaff * 100) / 100],
     ['Платежи', '', '', Math.round(revPays * 100) / 100],

@@ -58,7 +58,7 @@ const plate = (c?: CarShort | null) => (c ? `${c.make} ${c.model} ${c.plate}` : 
 
 // ── Прибыль (те же формулы, что в «Доходах») ──
 interface RevEntry { period: string; gross: number; repair: number; claim_items: { claim: number; supplement: number; pct: number }[] | null; other_items: { amount: number }[] | null }
-interface RevExp { period: string; salary1: number; salary2: number; items: { amount: number }[] | null }
+interface RevExp { period: string; salary1: number; salary2: number; items: { amount: number }[] | null; income_items?: { amount: number }[] | null }
 const num = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
 const entryNet = (e: RevEntry) => calcEntry(e).net
 const usd = (v: number) => `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}`
@@ -196,7 +196,7 @@ export default function DashboardPage() {
 
       const [entRes, expRes, payRes, dedRes2] = await Promise.all([
         supabase.from('revenue_entries').select('period, gross, repair, claim_items, other_items, payment'),
-        supabase.from('revenue_month_expenses').select('period, salary1, salary2, items'),
+        supabase.from('revenue_month_expenses').select('period, salary1, salary2, items, income_items'),
         supabase.from('revenue_payments').select('period, amount'),
         supabase.from('salary_deductions').select('date, amount'),
       ])
@@ -215,7 +215,8 @@ export default function DashboardPage() {
         // Штрафы/вычеты уменьшают затраты на сотрудника
         const dedAll = deds.filter(x => x.date.startsWith(p.slice(0, 7))).reduce((s, x) => s + num(x.amount), 0)
         const ded = appliedDeductions(num(m?.salary2), dedAll)   // только из внесённой зарплаты
-        return { value: net - exp + ded - pay, has: entries.some(e => e.period === p) || exp > 0 || pay > 0 || dedAll > 0 }
+        const extra = (m?.income_items || []).reduce((s, i) => s + num(i.amount), 0)   // доп. доходы без машины
+        return { value: net + extra - exp + ded - pay, has: entries.some(e => e.period === p) || exp > 0 || extra !== 0 || pay > 0 || dedAll > 0 }
       }
       const cur = monthProfit(period)
       const prev = monthProfit(format(subMonths(parseISO(period), 1), 'yyyy-MM-01'))

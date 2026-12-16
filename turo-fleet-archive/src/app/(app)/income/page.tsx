@@ -20,7 +20,8 @@ import Popover from '@/components/ui/Popover'
 import { canAny, useAccess } from '@/lib/access'
 import { removeCarFrom, restoreCar } from '@/lib/fleet'
 import { ACCOUNT_COLORS as COLORS } from '@/lib/accountColors'
-import { calcSalary, calcEntry, inFleet, appliedDeductions, staffCost } from '@/lib/calc'
+import { calcSalary, calcEntry, inFleet, appliedDeductions, staffCost, extraIncomeTotal } from '@/lib/calc'
+import ExtraIncomeSheet, { type ExtraItem } from '@/components/ExtraIncomeSheet'
 
 // ── Типы ──
 // claim_id — строка пришла из «Клеймов» (Initial / Supplement), см. lib/claimIncome.ts
@@ -38,7 +39,7 @@ interface Entry {
   gross: number; repair: number; claim_items: ClaimItem[]; other_items: OtherItem[]
   payment?: number | null   // платёж за машину в этом месяце; null — не задан
 }
-interface MonthExp { period: string; salary1: number; salary2: number; items: OtherItem[] }
+interface MonthExp { period: string; salary1: number; salary2: number; items: OtherItem[]; income_items?: OtherItem[] }   // income_items — доп. доходы без машины
 interface Block { car_id: string; start_date: string; end_date: string | null }
 interface Payment { id: string; period: string; grp: string; day: number | null; name: string; amount: number; paid: boolean; sort: number }
 type Cell = string | number
@@ -613,6 +614,7 @@ export default function IncomePage() {
   // Аккаунт: новый или редактирование (key задан)
   const [accForm, setAccForm] = useState<{ key: string | null; label: string; from: string; until: string } | null>(null)
   const [newCarId, setNewCarId] = useState('')
+  const [extraOpen, setExtraOpen] = useState(false)   // окно «Доп. доходы»
 
   const flash = (msg: string) => { setToast(msg); setTimeout(() => setToast(t => (t === msg ? null : t)), 2200) }
 
@@ -623,7 +625,7 @@ export default function IncomePage() {
       supabase.from('revenue_accounts').select('*').order('sort'),
       supabase.from('revenue_cars').select('*, car:cars(make,model,plate)').order('sort'),
       supabase.from('revenue_entries').select('id, revenue_car_id, period, gross, repair, claim_items, other_items, payment'),
-      supabase.from('revenue_month_expenses').select('period, salary1, salary2, items'),
+      supabase.from('revenue_month_expenses').select('period, salary1, salary2, items, income_items'),
       supabase.from('revenue_payments').select('*').order('sort'),
       supabase.from('cars').select('*'),
       supabase.from('car_blocks').select('car_id, start_date, end_date'),
@@ -723,13 +725,14 @@ export default function IncomePage() {
     const company = (exp?.items || []).reduce((s, i) => s + n(i.amount), 0)
     const staff = staffCost(n(exp?.salary1), n(exp?.salary2), dedAll)
     const expenses = company + staff
-    const has = entries.some(e => e.period === p) || expTotal(exp) > 0 || pays > 0 || dedAll > 0
-    return { accs, total, exp, company, staff, ded, dedPending: dedAll - ded, expenses, pays, profit: total.net - expenses - pays, has }
+    const extra = extraIncomeTotal(exp)   // доп. доходы без машины
+    const has = entries.some(e => e.period === p) || expTotal(exp) > 0 || extra !== 0 || pays > 0 || dedAll > 0
+    return { accs, total, exp, extra, company, staff, ded, dedPending: dedAll - ded, expenses, pays, profit: total.net + extra - expenses - pays, has }
   }, [accountsIn, accTotals, carsIn, monthExp, entries, payments, deductions])
 
   // Месяцы для ленты: от первого месяца с данными до текущего
   const months = useMemo(() => {
-    const withData = [...entries.map(e => e.period), ...monthExp.filter(m => expTotal(m) > 0).map(m => m.period)].sort()
+    const withData = [...entries.map(e => e.period), ...monthExp.filter(m => expTotal(m) > 0 || extraIncomeTotal(m) !== 0).map(m => m.period)].sort()
     const first = withData[0] || curPeriod
     const last = [curPeriod, period, withData[withData.length - 1] || curPeriod].sort().pop() as string
     const out: string[] = []
@@ -840,8 +843,21 @@ export default function IncomePage() {
     const supabase = createClient()
     const { error } = await supabase.from('revenue_month_expenses').upsert({ ...m, updated_at: new Date().toISOString() }, { onConflict: 'workspace,period' })
     if (error) { return false }
-    setMonthExp(prev => [...prev.filter(x => x.period !== m.period), m])
+    // Окно «Расходов» не знает о доп. доходах — сохраняем их из старой строки
+    setMonthExp(prev => [...prev.filter(x => x.period !== m.period), { ...prev.find(x => x.period === m.period), ...m }])
     await log('update', 'revenue_month_expenses', m.period, { total: expTotal(m) })
+    return true
+  }
+  async function saveExtra(items: ExtraItem[]) {
+    const supabase = createClient()
+    const { error } = await supabase.from('revenue_month_expenses').upsert({ period, income_items: items, updated_at: new Date().toISOString() }, { onConflict: 'workspace,period' })
+    if (error) return false
+    setMonthExp(prev => {
+      const old = prev.find(x => x.period === period)
+      return [...prev.filter(x => x.period !== period), { period, salary1: 0, salary2: 0, items: [], ...old, income_items: items }]
+    })
+    await log('update', 'revenue_extra_income', period, { total: round2(items.reduce((s, i) => s + i.amount, 0)), items: items.length })
+    flash('Сохранено')
     return true
   }
   async function createCar() {
@@ -923,6 +939,7 @@ export default function IncomePage() {
     `Ремонт и прочее: −${abs(sum.total.repair + sum.total.other)}`,
     ...(sum.total.payment ? [`Платежи за машины: −${abs(sum.total.payment)}`] : []),
     `Итого по аккаунтам: ${money(sum.total.net)}`,
+    ...(sum.extra ? [`Доп. доходы: +${abs(sum.extra)}`] : []),
     `Расходы компании: −${abs(sum.company)}`,
     `Затраты на сотрудника: −${abs(sum.staff)}${sum.ded ? ` (в т.ч. вычеты −${abs(sum.ded)})` : ''}`,
     `Платежи: −${abs(sum.pays)}`,
@@ -956,16 +973,20 @@ export default function IncomePage() {
     for (const d of deductions.filter(x => x.date.startsWith(period.slice(0, 7)))) rows.push([`Вычет: ${d.reason} (${d.date})`, -n(d.amount)])
     rows.push(['Итого на сотрудника', round2(sum.staff)], [], ['Расходы компании'])
     for (const i of sum.exp?.items || []) rows.push([i.desc, n(i.amount)])
+    if (sum.exp?.income_items?.length) {
+      rows.push([], ['Доп. доходы'])
+      for (const i of sum.exp.income_items) rows.push([i.desc, n(i.amount)])
+    }
     rows.push([], ['Платежи'])
     for (const x of payments.filter(x => x.period === period)) rows.push([`${x.grp}: ${x.name}`, n(x.amount), x.day ? `${x.day} число` : '', x.paid ? 'оплачен' : 'не оплачен'])
-    rows.push([], ['Итого по аккаунтам', round2(sum.total.net)], ['Расходы компании', round2(sum.company)], ['Затраты на сотрудника', round2(sum.staff)], ['Платежи', round2(sum.pays)], ['Чистая прибыль', round2(sum.profit)])
+    rows.push([], ['Итого по аккаунтам', round2(sum.total.net)], ['Доп. доходы', round2(sum.extra)], ['Расходы компании', round2(sum.company)], ['Затраты на сотрудника', round2(sum.staff)], ['Платежи', round2(sum.pays)], ['Чистая прибыль', round2(sum.profit)])
     downloadFile(toCsv(rows), `dohody-${format(month, 'yyyy-MM')}.csv`, 'text/csv;charset=utf-8')
     setExportOpen(false)
   }
   function exportAll() {
     const ms = monthStats.filter(s => s.has)
-    const rows: Cell[][] = [['Сводка по месяцам'], ['Месяц', 'Gross', 'Итого по аккаунтам', 'Расходы компании', 'Затраты на сотрудника', 'Платежи', 'Чистая прибыль'],
-      ...ms.map(s => [monthName(s.p), round2(s.total.gross), round2(s.total.net), round2(s.company), round2(s.staff), round2(s.pays), round2(s.profit)] as Cell[]),
+    const rows: Cell[][] = [['Сводка по месяцам'], ['Месяц', 'Gross', 'Итого по аккаунтам', 'Доп. доходы', 'Расходы компании', 'Затраты на сотрудника', 'Платежи', 'Чистая прибыль'],
+      ...ms.map(s => [monthName(s.p), round2(s.total.gross), round2(s.total.net), round2(s.extra), round2(s.company), round2(s.staff), round2(s.pays), round2(s.profit)] as Cell[]),
       [], ['Машины по месяцам'], carHeader]
     ms.forEach(s => rows.push(...carRows(s.p)))
     rows.push([], ['Расходы компании по месяцам'], ['Месяц', 'Статья', 'Сумма'])
@@ -974,6 +995,7 @@ export default function IncomePage() {
       if (n(s.exp?.salary2)) rows.push([monthName(s.p), 'Сотрудник: зарплата', n(s.exp?.salary2)])
       for (const d of deductions.filter(x => x.date.startsWith(s.p.slice(0, 7)))) rows.push([monthName(s.p), `Сотрудник: вычет — ${d.reason}`, -n(d.amount)])
       for (const i of s.exp?.items || []) rows.push([monthName(s.p), i.desc, n(i.amount)])
+      for (const i of s.exp?.income_items || []) rows.push([monthName(s.p), `Доп. доход: ${i.desc}`, -n(i.amount)])
       for (const x of payments.filter(x => x.period === s.p)) rows.push([monthName(s.p), `Платёж · ${x.grp}: ${x.name}`, n(x.amount)])
     })
     downloadFile(toCsv(rows), `dohody-vse-mesyacy-${format(new Date(), 'yyyy-MM-dd')}.csv`, 'text/csv;charset=utf-8')
@@ -1041,6 +1063,10 @@ export default function IncomePage() {
           hint={v => { const st = monthStats.find(x => x.p === `${v}-01`); return st?.has ? { text: moneyShort(st.profit), tone: st.profit < 0 ? 'neg' : 'pos' } : null }}
           badge={period === curPeriod ? <span className="ml-1.5 text-[11px] font-medium text-gray-400">сейчас</span> : null}
         />
+        <div className="flex items-center gap-2">
+        <button onClick={() => setExtraOpen(true)} disabled={loading} className={`${btnGhost} h-10 text-emerald-700`} aria-label="Добавить доход" title="Доход без машины: продажа, возврат, бонус">
+          <Plus size={15} /><span className="hidden sm:inline">Доход</span>{sum.extra ? <span className="text-xs tabular-nums text-emerald-600">{moneyShort(sum.extra)}</span> : null}
+        </button>
         <div className="relative">
           <button onClick={() => setExportOpen(o => !o)} className={`${btnGhost} h-10`} aria-label="Выгрузить"><Download size={15} /><span className="hidden sm:inline">Выгрузить</span> <ChevronDown size={14} className="text-gray-400" /></button>
           {exportOpen && (
@@ -1062,6 +1088,7 @@ export default function IncomePage() {
               </div>
             </>
           )}
+        </div>
         </div>
       </div>
 
@@ -1129,16 +1156,17 @@ export default function IncomePage() {
                   )}
                 </div>
               </div>
-              <div className="order-3 sm:order-none w-full sm:w-auto sm:flex-1 grid grid-cols-3 sm:grid-cols-6 gap-x-4 gap-y-2 border-t border-gray-100 pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+              <div className={`order-3 sm:order-none w-full sm:w-auto sm:flex-1 grid grid-cols-3 ${sum.extra ? 'sm:grid-cols-7' : 'sm:grid-cols-6'} gap-x-4 gap-y-2 border-t border-gray-100 pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6`}>
                 {[
                   { label: 'Gross', value: money(sum.total.gross), cls: 'text-gray-900' },
                   { label: 'Клеймы (чистыми)', value: money(sum.total.claim + sum.total.supp - sum.total.ded - sum.total.repair), cls: 'text-gray-900' },
                   { label: 'Прочее, платежи', value: sum.total.other || sum.total.payment ? `−${abs(sum.total.other + sum.total.payment)}` : '—', cls: 'text-gray-500' },
+                  ...(sum.extra ? [{ label: 'Доп. доходы', value: `+${abs(sum.extra)}`, cls: 'text-emerald-600', go: 'extra' }] : []),
                   { label: 'Компания', value: `−${abs(sum.company)}`, cls: 'text-gray-500', go: 'expenses' },
                   { label: 'Сотрудник', value: `−${abs(sum.staff)}`, cls: 'text-gray-500', go: 'expenses' },
                   { label: 'Платежи', value: `−${abs(sum.pays)}`, cls: 'text-gray-500', go: 'payments' },
                 ].map(st => (
-                  <button key={st.label} onClick={() => st.go && setView(st.go)} disabled={!st.go} className={`text-left ${st.go ? 'hover:opacity-70' : 'cursor-default'}`}>
+                  <button key={st.label} onClick={() => st.go === 'extra' ? setExtraOpen(true) : st.go && setView(st.go)} disabled={!st.go} className={`text-left ${st.go ? 'hover:opacity-70' : 'cursor-default'}`}>
                     <span className="block text-[11px] uppercase tracking-wide text-gray-400">{st.label}</span>
                     <span className={`block text-sm font-semibold tabular-nums ${st.cls}`}>{st.value}</span>
                   </button>
@@ -1172,6 +1200,7 @@ export default function IncomePage() {
                 </li>
               ))}
               <li className="flex items-center justify-between px-4 py-2.5 bg-gray-50 text-sm font-semibold"><span>Итого по аккаунтам</span><span className="tabular-nums">{money(sum.total.net)}</span></li>
+              <li><button onClick={() => setExtraOpen(true)} className="w-full flex items-center justify-between px-4 py-2.5 text-sm text-gray-600"><span>Доп. доходы</span>{sum.extra ? <span className="tabular-nums text-emerald-600">+{abs(sum.extra)}</span> : <span className="inline-flex items-center gap-1 text-xs text-[#4F46E5] dark:text-indigo-300"><Plus size={13} /> добавить</span>}</button></li>
               <li><button onClick={() => setView('expenses')} className="w-full flex items-center justify-between px-4 py-2.5 text-sm text-gray-600"><span>Расходы компании</span><span className="tabular-nums">−{abs(sum.company)}</span></button></li>
               <li><button onClick={() => setView('expenses')} className="w-full flex items-center justify-between px-4 py-2.5 text-sm text-gray-600"><span>Затраты на сотрудника</span><span className="tabular-nums">−{abs(sum.staff)}</span></button></li>
               <li><button onClick={() => setView('payments')} className="w-full flex items-center justify-between px-4 py-2.5 text-sm text-gray-600"><span>Платежи</span><span className="tabular-nums">−{abs(sum.pays)}</span></button></li>
@@ -1227,6 +1256,12 @@ export default function IncomePage() {
                     <td className="bg-gray-50 border-b border-r border-gray-200 px-3 py-2.5 text-right text-gray-500">{sum.total.payment ? `−${abs(sum.total.payment)}` : '—'}</td>
                     <td className="bg-gray-50 border-b border-r border-gray-200 px-3 py-2.5 text-right">{money(sum.total.net)}</td>
                     <td className="bg-gray-50 border-b border-gray-200" />
+                  </tr>
+                  <tr className="cursor-pointer text-gray-600 hover:bg-gray-50" onClick={() => setExtraOpen(true)}>
+                    <td className="sticky left-0 z-10 bg-white border-b border-r border-gray-200 px-4 py-2.5">Доп. доходы</td>
+                    <td colSpan={4} className="border-b border-r border-gray-200 px-3 py-2.5 text-right text-xs text-gray-400">{(sum.exp?.income_items || []).length ? (sum.exp?.income_items || []).map(i => i.desc).join(', ') : 'без машины: продажа, возврат, бонус'}</td>
+                    <td className="border-b border-r border-gray-200 px-3 py-2.5 text-right">{sum.extra ? <span className="text-emerald-600">+{abs(sum.extra)}</span> : <span className="inline-flex items-center gap-1 text-xs text-[#4F46E5] dark:text-indigo-300"><Plus size={13} /> добавить</span>}</td>
+                    <td className="border-b border-gray-200" />
                   </tr>
                   <tr className="cursor-pointer text-gray-600 hover:bg-gray-50" onClick={() => setView('expenses')}>
                     <td className="sticky left-0 z-10 bg-white border-b border-r border-gray-200 px-4 py-2.5">Расходы компании</td>
@@ -1609,6 +1644,10 @@ export default function IncomePage() {
             </div>
           </div>
         </div>
+      )}
+
+      {extraOpen && (
+        <ExtraIncomeSheet monthLabel={monthName(period)} items={sum.exp?.income_items || []} onSave={saveExtra} onClose={() => setExtraOpen(false)} />
       )}
 
       {toast && (

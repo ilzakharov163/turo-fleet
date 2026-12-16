@@ -48,7 +48,10 @@ export function calcEntry(e?: RevenueEntry | null) {
   return { gross, claim, supp, ded, repair, other, payment, net }
 }
 
-export interface MonthExpenses { salary1: number; salary2: number; items: OtherItem[] | null }
+export interface MonthExpenses { salary1: number; salary2: number; items: OtherItem[] | null; income_items?: OtherItem[] | null }
+// Дополнительные доходы месяца без машины (revenue_month_expenses.income_items) — прибавляются к чистой прибыли
+export const extraIncomeTotal = (m?: { income_items?: OtherItem[] | null } | null) =>
+  (m?.income_items || []).reduce((s, i) => s + num(i.amount), 0)
 export const monthExpensesTotal = (m?: MonthExpenses | null) =>
   num(m?.salary1) + num(m?.salary2) + (m?.items || []).reduce((s, i) => s + num(i.amount), 0)
 
@@ -62,7 +65,7 @@ export const staffCost = (salary1: number, salary2: number, deductions = 0) =>
 
 // чистая прибыль месяца = Σ итогов машин − расходы компании − затраты на сотрудника − Σ платежей
 export function monthProfit(entries: RevenueEntry[], expenses: MonthExpenses | null | undefined, payments: { amount: number }[], deductions = 0) {
-  return entries.reduce((s, e) => s + calcEntry(e).net, 0) - monthExpensesTotal(expenses) + appliedDeductions(num(expenses?.salary2), deductions) - payments.reduce((s, p) => s + num(p.amount), 0)
+  return entries.reduce((s, e) => s + calcEntry(e).net, 0) - monthExpensesTotal(expenses) + appliedDeductions(num(expenses?.salary2), deductions) - payments.reduce((s, p) => s + num(p.amount), 0) + extraIncomeTotal(expenses)
 }
 
 // ── Деньги на расходы у сотрудника ──

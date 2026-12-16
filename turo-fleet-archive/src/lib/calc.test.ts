@@ -1,7 +1,7 @@
 // Проверка формул: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { calcSalary, idleDaysInMonth, calcEntry, monthExpensesTotal, monthProfit, inFleet, staffCost, workerCarry } from './calc.ts'
+import { calcSalary, idleDaysInMonth, calcEntry, monthExpensesTotal, monthProfit, extraIncomeTotal, inFleet, staffCost, workerCarry } from './calc.ts'
 
 test('зарплата: < 14 дней простоя → 150, ≥ 14 → 75, весь месяц → 0', () => {
   assert.equal(calcSalary(0, 31), 150)
@@ -35,6 +35,14 @@ test('платёж за машину вычитается из её итога (
   assert.equal(calcEntry({ ...base, payment: 650 }).net, 1350)
   assert.equal(calcEntry({ ...base, payment: null }).net, 2000)
   assert.equal(calcEntry(base).net, 2000)
+})
+
+test('дополнительные доходы месяца прибавляются к прибыли', () => {
+  const entries = [{ gross: 3000, repair: 0, claim_items: [], other_items: [] }]
+  const exp = { salary1: 0, salary2: 0, items: [{ amount: 100 }], income_items: [{ amount: 500 }, { amount: '50' as unknown as number }] }
+  assert.equal(extraIncomeTotal(exp), 550)
+  assert.equal(extraIncomeTotal(null), 0)
+  assert.equal(monthProfit(entries, exp, []), 3000 - 100 + 550)
 })
 
 test('прибыль месяца = итоги − расходы компании − платежи', () => {
