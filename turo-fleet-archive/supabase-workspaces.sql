@@ -40,3 +40,22 @@ alter table public.revenue_accounts add primary key (workspace, key);
 alter table public.revenue_cars add constraint revenue_cars_account_fkey
   foreign key (workspace, account) references public.revenue_accounts (workspace, key)
   on update cascade on delete cascade;
+
+-- 16.12.2026, миграция workspace_access_by_permission: доступ к аккаунту не только админу,
+-- но и по галочке в «Команде» (permissions содержит 'ws:<ключ>')
+create or replace function public.can_ws(ws text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select ws = 'main' or exists (
+    select 1 from profiles p where p.id = auth.uid() and (p.role = 'admin' or ('ws:' || ws) = any(p.permissions))
+  )
+$$;
+revoke all on function public.can_ws(text) from public, anon;
+grant execute on function public.can_ws(text) to authenticated, service_role;
+do $$
+declare t text;
+begin
+  for t in select c.relname from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
+           where p.polname = 'workspace' and n.nspname = 'public' loop
+    execute format('alter policy "workspace" on public.%I using (workspace = current_ws() and can_ws(workspace)) with check (workspace = current_ws() and can_ws(workspace))', t);
+  end loop;
+end $$;

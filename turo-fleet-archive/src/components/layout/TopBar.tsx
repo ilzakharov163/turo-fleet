@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { format } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import { createClient } from '@/lib/supabase'
-import { WORKSPACES, getWorkspace, setWorkspace, type Workspace } from '@/lib/workspace'
+import { WORKSPACES, getWorkspace, setWorkspace, allowedWorkspaces, type Workspace } from '@/lib/workspace'
 
 const pageTitles: Record<string, string> = {
   '/dashboard': 'Дашборд',
@@ -30,6 +30,7 @@ export default function TopBar({ pathname }: { pathname: string }) {
   const [role, setRole] = useState('')
   const [initials, setInitials] = useState('OP')
   const [ws, setWs] = useState<Workspace>('main')
+  const [allowed, setAllowed] = useState<Workspace[]>(['main'])
 
   useEffect(() => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
@@ -51,10 +52,12 @@ export default function TopBar({ pathname }: { pathname: string }) {
         setInitials(email.slice(0, 2).toUpperCase())
       }
 
-      const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', data.user.id).single()
+      const { data: profile } = await supabase.from('profiles').select('role, full_name, permissions').eq('id', data.user.id).single()
       if (profile?.role) setRole(profile.role)
-      // Второй аккаунт — только для админа; остальным всегда «Общий»
-      if (profile?.role !== 'admin' && getWorkspace() !== 'main') setWorkspace('main')
+      // Второй аккаунт — админу и тем, кому включена галочка в «Команде»; остальным всегда «Общий»
+      const ok = allowedWorkspaces(profile?.role, profile?.permissions)
+      setAllowed(ok)
+      if (!ok.includes(getWorkspace())) setWorkspace('main')
       if (profile?.full_name) {
         setDisplayName(profile.full_name)
         setInitials(profile.full_name.trim().split(' ').map((p: string) => p[0]).join('').slice(0, 2).toUpperCase())
@@ -73,9 +76,9 @@ export default function TopBar({ pathname }: { pathname: string }) {
           <h1 className="text-xl font-bold text-gray-900 tracking-tight leading-tight">{title}</h1>
           <p className="hidden sm:block text-xs text-gray-400 first-letter:uppercase">{today}</p>
         </div>
-        {role === 'admin' && (
+        {allowed.length > 1 && (
           <div className="flex p-0.5 rounded-xl bg-gray-100 text-xs sm:text-sm font-semibold flex-shrink-0" role="group" aria-label="Аккаунт">
-            {WORKSPACES.map(w => (
+            {WORKSPACES.filter(w => allowed.includes(w.key)).map(w => (
               <button
                 key={w.key}
                 onClick={() => w.key !== ws && setWorkspace(w.key)}

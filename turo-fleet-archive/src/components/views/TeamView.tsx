@@ -7,6 +7,7 @@ import { Shield, Users, UserCog, Pencil, X, Check, Info } from 'lucide-react'
 import { format, parseISO, formatDistanceToNow } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import { notify } from '@/lib/ui'
+import { WORKSPACES, wsPerm } from '@/lib/workspace'
 
 type Role = 'admin' | 'partner' | 'employee'
 
@@ -21,6 +22,7 @@ interface Member {
 }
 
 // Разделы и вкладки, к которым можно выдать доступ (ключи — те же, что в правилах базы)
+const EXTRA_WS = WORKSPACES.filter(w => w.key !== 'main')   // аккаунты, кроме «Общего», — отдельная галочка
 const SECTIONS: { href: string; label: string }[] = [
   { href: '/dashboard', label: 'Дашборд' },
   { href: '/cars', label: 'Авто: машины и простои' },
@@ -90,10 +92,11 @@ export default function TeamView() {
   async function save(e: React.FormEvent) {
     e.preventDefault()
     if (!edit) return
-    if (form.role !== 'admin' && form.permissions.length === 0) { notify('Отметь хотя бы один раздел', 'error'); return }
+    if (form.role !== 'admin' && !form.permissions.some(p => SECTIONS.some(s => s.href === p))) { notify('Отметь хотя бы один раздел', 'error'); return }
     setSaving(true)
     const supabase = createClient()
-    const perms = SECTIONS.map(s => s.href).filter(h => form.permissions.includes(h))
+    // разделы + доступ к другим аккаунтам («ws:ilya»)
+    const perms = [...SECTIONS.map(s => s.href), ...EXTRA_WS.map(w => wsPerm(w.key))].filter(h => form.permissions.includes(h))
     const { error } = await supabase.rpc('update_team_member', {
       p_id: edit.id, p_role: form.role, p_permissions: form.role === 'admin' ? [] : perms, p_full_name: form.full_name,
     })
@@ -142,6 +145,9 @@ export default function TeamView() {
                     ) : (m.permissions.length ? SECTIONS.filter(s => m.permissions.includes(s.href)).map(s => (
                       <span key={s.href} className="text-[11px] px-2 py-0.5 rounded-md bg-gray-100 text-gray-600">{s.label}</span>
                     )) : <span className="text-xs text-red-500">Нет доступа ни к одному разделу</span>)}
+                    {m.role !== 'admin' && EXTRA_WS.filter(w => m.permissions.includes(wsPerm(w.key))).map(w => (
+                      <span key={w.key} className="text-[11px] px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">Аккаунт «{w.label}»</span>
+                    ))}
                   </div>
                   <p className="text-[11px] text-gray-400 mt-2">
                     {m.last_sign_in_at
@@ -244,6 +250,19 @@ export default function TeamView() {
                     })}
                   </div>
                   <p className="text-xs text-gray-400 mt-2">Раздел «Команда» доступен только администраторам.</p>
+                  {EXTRA_WS.map(w => {
+                    const key = wsPerm(w.key)
+                    const on = form.permissions.includes(key)
+                    return (
+                      <button key={key} type="button" onClick={() => togglePerm(key)}
+                        className={`mt-3 w-full flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm text-left transition-colors ${on ? 'border-amber-400 bg-amber-50 text-gray-900' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
+                        <span className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 ${on ? 'bg-amber-500' : 'border border-gray-300'}`}>
+                          {on && <Check size={12} className="text-white" />}
+                        </span>
+                        <span className="flex-1">Аккаунт «{w.label}» <span className="block text-xs text-gray-400">переключатель в шапке; в нём — те же отмеченные разделы</span></span>
+                      </button>
+                    )
+                  })}
                 </div>
               )}
 
